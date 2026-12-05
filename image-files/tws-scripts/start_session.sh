@@ -78,4 +78,12 @@ echo ".> Setting permissions for ${TWS_PATH} and ${IBC_APP_DIR}"
 mkdir -p "${IBC_APP_DIR}"
 chown abc:abc -R /opt "${TWS_PATH}" "${IBC_APP_DIR}"
 
-exec sudo -EH -u abc "${SCRIPT_PATH}/run_tws.sh"
+# sudo drops JAVA_TOOL_OPTIONS: it is in sudo's built-in env_delete list,
+# because JVM options are a code-injection vector. A command-line assignment
+# bypasses env_delete, and the abc ALL rule implies SETENV, so sudo accepts
+# it. Pass it only when set: an empty value would still create an entry.
+sudo_env=()
+if [ -n "${JAVA_TOOL_OPTIONS:-}" ]; then
+	sudo_env+=("JAVA_TOOL_OPTIONS=${JAVA_TOOL_OPTIONS}")
+fi
+exec sudo -EH -u abc "${sudo_env[@]}" "${SCRIPT_PATH}/run_tws.sh"

@@ -24,6 +24,7 @@ services:
     environment:
       VNC_SERVER_PASSWORD: ${VNC_SERVER_PASSWORD:-}
       TZ: ${TZ:-Etc/UTC}
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:-}
       SSH_TUNNEL: ${SSH_TUNNEL:-}
       SSH_OPTIONS: ${SSH_OPTIONS:-}
       SSH_ALIVE_INTERVAL: ${SSH_ALIVE_INTERVAL:-}
