@@ -164,6 +164,7 @@ All environment variables are common between ibgateway and TWS image, unless spe
 | `IBC_PASSWORD_PAPER` | If `IBC_TRADING_MODE=both`, the paper account password (image-only)  | **not defined**  |
 | `IBC_PASSWORD_PAPER_FILE` | Same as above, from a file. See [credentials section](#credentials).  | **not defined**  |
 | `IBC_READ_ONLY_LOGIN` | TWS only: **true** clicks "Enter Read Only" on the 2FA frame instead of waiting for the push. | false |
+| `IBC_SECOND_FACTOR_DEVICE` | Name of the 2FA device to pick when the second factor window lists several, e.g. `IB Key`; ignores case. Unset with the list showing: an error is logged and you choose in the window. Unverified live (needs an account with two or more 2FA devices). | **not defined** |
 | `IBC_MFA_TIMEOUT_ACTION`      | `exit` or `restart` when a 2FA push goes unanswered. `restart` also needs `IBC_RELOGIN_AFTER_MFA_TIMEOUT=yes`.  | exit (`ib.env-dist` sets `restart`) |
 | `IBC_MFA_EXIT_INTERVAL` | Seconds ibcontroller waits for login to complete after the 2FA push is acknowledged. | 60 |
 | `IBC_LOGIN_DIALOG_DISPLAY_TIMEOUT` | Seconds to wait for the login dialog. | 60 |
@@ -179,11 +180,11 @@ All environment variables are common between ibgateway and TWS image, unless spe
 | `IBC_LOG_BACKUP_COUNT` | Number of rotated backups to keep. Only applies when `IBC_LOG_SINK=file`. | 5 |
 | `IBC_TRACE_ENABLED` | Enable raw wire traces (`cmd-{instance}.jsonl`/`events-{instance}.jsonl`), always files under the log directory. Independent of `IBC_LOG_LEVEL`. | false |
 | `IBC_DIAGNOSTIC_SCOPE` | Windows that get a structure dump logged: `known`/`unknown`/`all`. | known |
-| `IBC_DIAGNOSTIC_WHEN` | When to log a window structure dump: `open`/`openclose`/`never`. | never |
+| `IBC_DIAGNOSTIC_WHEN` | When to log a window structure dump: `open`/`openclose`/`activate`/`never`. | never |
 | `IBC_DIAGNOSTIC_SETTINGS_SWEEP` | Log a dump of each Global Configuration tree node in `labels.settings.sweep_paths`. | false |
 | `IBC_JAVA_HEAP_SIZE` | JVM heap for TWS/Gateway at launch. Includes the unit, e.g. `1024m`/`4g`. Leave unset to keep the installed `.vmoptions` file's `-Xmx` value. | **not defined** |
 | *(was `ALLOW_BLIND_TRADING`/`TWS_MASTER_CLIENT_ID`/`BYPASS_WARNING`)* | Renamed, set in `ib.env`: `IBKR_BLIND_TRADING`, `IBKR_MASTER_API_CLIENT_ID`, and `IBKR_API_PRECAUTIONS_BYPASS_ORDER_PRECAUTIONS` plus `IBKR_API_PRECAUTIONS_BYPASS_BOND_WARNING` (the old `BYPASS_WARNING` set both). See [IBKR settings and pop-ups](#ibkr-settings-and-pop-ups-ibenv). | |
-| *(was `TWOFA_DEVICE`/`SAVE_TWS_SETTINGS`)* | Gone, not implemented in ibcontroller v0.2.0. | |
+| *(was `TWOFA_DEVICE`/`SAVE_TWS_SETTINGS`)* | `TWOFA_DEVICE` is now `IBC_SECOND_FACTOR_DEVICE`; `SAVE_TWS_SETTINGS` is gone, not implemented in ibcontroller. | |
 
 #### IBKR settings and pop-ups (`ib.env`)
 
@@ -196,7 +197,7 @@ Each entry is set as `IBKR_<NAME>` or `IBKR_<NAME>_FILE` (value read from a file
 | `IBKR_AUTO_LOGOFF_TIME` | At this daily time, closes tidily without restarting. Format `hh:mm AM/PM`. If both times are set, the restart wins. | not defined |
 | `IBKR_SOCKET_PORT` | API socket port. Do not set in this image: socat and the ssh tunnel forward the fixed ports (Gateway 4002 paper / 4001 live, TWS 7497 / 7496) and dual mode shares one value. On TWS a confirmation dialog follows, see `IBKR_SOCKET_PORT_CONFIRMATION`. | not defined |
 | `IBKR_MASTER_API_CLIENT_ID` | API master client ID, a number. | not defined |
-| `IBKR_SEND_MARKET_DATA_IN_LOTS_US_STOCKS` | Send market data in lots for US stocks. **Do not set to true**: it opens a confirmation dialog ibcontroller cannot handle yet (ibcontroller #132). | not defined |
+| `IBKR_SEND_MARKET_DATA_IN_LOTS_US_STOCKS` | Send market data in lots for US stocks, **true** or **false**. | not defined |
 | `IBKR_API_PRECAUTIONS_BYPASS_ORDER_PRECAUTIONS` | **true** bypasses the API order precautions warning, **false** keeps it. | not defined |
 | `IBKR_API_PRECAUTIONS_BYPASS_BOND_WARNING` | **true** bypasses the bond warning, **false** keeps it. | not defined |
 | `IBKR_API_PRECAUTIONS_BYPASS_NEGATIVE_YIELD_TO_WORST` | **true** bypasses the negative yield to worst warning, **false** keeps it. | not defined |
@@ -205,7 +206,7 @@ Each entry is set as `IBKR_<NAME>` or `IBKR_<NAME>_FILE` (value read from a file
 | `IBKR_API_PRECAUTIONS_BYPASS_PRICE_BASED_VOLATILITY` | **true** bypasses the price based volatility warning, **false** keeps it. | not defined |
 | `IBKR_API_PRECAUTIONS_BYPASS_REDIRECT_ORDER_WARNING` | **true** bypasses the redirect order warning, **false** keeps it. | not defined |
 | `IBKR_API_PRECAUTIONS_BYPASS_NO_OVERFILL_PROTECTION` | **true** bypasses the no overfill protection warning, **false** keeps it. | not defined |
-| `IBKR_API_PRECAUTIONS_BYPASS_ROUTE_MARKETABLE_TO_BBO` | Route marketable orders to BBO. **Do not set to true**: it opens a confirmation dialog ibcontroller cannot handle yet (ibcontroller #132). | not defined |
+| `IBKR_API_PRECAUTIONS_BYPASS_ROUTE_MARKETABLE_TO_BBO` | Route marketable orders to BBO, **true** or **false**. | not defined |
 | `IBKR_NON_BROKERAGE_ACCOUNT` | "This is not a brokerage account" warning: clicks "I understand and accept". `off`/`on`. | on |
 | `IBKR_AUTO_RESTART_CONFIRMATION` | Confirmation shown after Gateway/TWS is set to restart automatically: clicks "OK". `off`/`on`. | on |
 | `IBKR_PASSWORD_EXPIRY_WARNING` | Password expiry notice: clicks "OK". `off`/`on`. | off |
