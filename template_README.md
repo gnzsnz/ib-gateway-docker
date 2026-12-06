@@ -164,7 +164,7 @@ All environment variables are common between ibgateway and TWS image, unless spe
 | `IBC_PASSWORD_PAPER` | If `IBC_TRADING_MODE=both`, the paper account password (image-only)  | **not defined**  |
 | `IBC_PASSWORD_PAPER_FILE` | Same as above, from a file. See [credentials section](#credentials).  | **not defined**  |
 | `IBC_READ_ONLY_LOGIN` | TWS only: **true** clicks "Enter Read Only" on the 2FA frame instead of waiting for the push. | false |
-| `IBC_SECOND_FACTOR_DEVICE` | Name of the 2FA device to pick when the second factor window lists several, e.g. `IB Key`; ignores case. Unset with the list showing: an error is logged and you choose in the window. Unverified live (needs an account with two or more 2FA devices). | **not defined** |
+| `IBC_SECOND_FACTOR_DEVICE` | Name of the 2FA device to pick when the second factor window lists several, e.g. `IB Key`; ignores case. Unset with the list showing: an error is logged and you choose in the window. | **not defined** |
 | `IBC_MFA_TIMEOUT_ACTION`      | `exit` or `restart` when a 2FA push goes unanswered. `restart` also needs `IBC_RELOGIN_AFTER_MFA_TIMEOUT=yes`.  | exit (`ib.env-dist` sets `restart`) |
 | `IBC_MFA_EXIT_INTERVAL` | Seconds ibcontroller waits for login to complete after the 2FA push is acknowledged. | 60 |
 | `IBC_LOGIN_DIALOG_DISPLAY_TIMEOUT` | Seconds to wait for the login dialog. | 60 |
