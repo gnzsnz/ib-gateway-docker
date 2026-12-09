@@ -45,9 +45,9 @@ Images are provided for [IB gateway][1] and [TWS][2]. With the following tags:
 
 | Image| Channel  | IB Gateway Version  | IBC Version      | Docker Tags                                    |
 | --- | -------- | ------------------- | ---------------- | ---------------------------------------------- |
-| [ib-gateway][1] | `latest` | `10.53.1b` | `3.24.2` | `latest` `10.53` `10.53.1b` |
+| [ib-gateway][1] | `latest` | `10.53.1c` | `3.24.2` | `latest` `10.53` `10.53.1c` |
 | [ib-gateway][1] |`stable` | `10.50.1j` | `3.24.2` | `stable` `10.50` `10.50.1j` |
-| [tws-rdesktop][2] | `latest` | `10.53.1b` | `3.24.2` | `latest` `10.53` `10.53.1b` |
+| [tws-rdesktop][2] | `latest` | `10.53.1c` | `3.24.2` | `latest` `10.53` `10.53.1c` |
 | [tws-rdesktop][2] |`stable` | `10.50.1j` | `3.24.2` | `stable` `10.50` `10.50.1j` |
 
 All tags are available in the container repository for [ib-gateway][1] and
