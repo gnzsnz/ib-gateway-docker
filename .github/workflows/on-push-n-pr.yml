@@ -12,6 +12,10 @@ on:
 jobs:
   build:
       name: Build image
+      # Read-only build; the reusable callee inherits this token scope.
+      permissions:
+        contents: read
+        actions: write
       strategy:
         fail-fast: false
         matrix:
