@@ -129,11 +129,27 @@ jobs:
             echo "skip=false"
           } >> "$GITHUB_OUTPUT"
 
-  publish-docker:
-    name: Publish Docker Image
+  # Arch-independent prep: check the tag, detect the channel layout and
+  # render tags/labels once, so all native builders use identical inputs.
+  prep:
+    name: Prepare build inputs
     needs: resolve
     if: needs.resolve.outputs.skip != 'true'
     runs-on: ubuntu-latest
+    outputs:
+      layout: ${{ steps.layout.outputs.layout }}
+      gateway_target: ${{ steps.layout.outputs.gateway_target }}
+      tws_target: ${{ steps.layout.outputs.tws_target }}
+      tws_file: ${{ steps.layout.outputs.tws_file }}
+      ubuntu_pinned: ${{ steps.layout.outputs.ubuntu_pinned }}
+      tws_pinned: ${{ steps.layout.outputs.tws_pinned }}
+      build_args: ${{ steps.layout.outputs.build_args }}
+      gateway_tags: ${{ steps.meta.outputs.tags }}
+      gateway_labels: ${{ steps.meta.outputs.labels }}
+      tws_tags: ${{ steps.meta-tws.outputs.tags }}
+      tws_labels: ${{ steps.meta-tws.outputs.labels }}
+    permissions:
+      contents: read
     steps:
       - name: Checkout release source
         uses: actions/checkout@v7
@@ -154,17 +170,6 @@ jobs:
             exit 1
           fi
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-        with:
-          platforms: linux/amd64,linux/arm64
-
-      ###############################################################
-      #   Channel layout: two-file IBC build or multi-target build
-      ###############################################################
       # The tag decides the layout, so after the flip a rebuild of an IBC-era
       # stable tag still takes the two-file path (F33).
       - name: Detect channel layout
@@ -210,40 +215,6 @@ jobs:
           fi
           echo "::notice::channel layout: ${layout}"
 
-      ###############################################################
-      #   Login container registry
-      ###############################################################
-      - name: Log in ghcr.io
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Log in Docker Hub
-        uses: docker/login-action@v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      # Runs on every path: a missing installer release fails before any build.
-      - name: Fetch IB Gateway installer checksums
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CHANNEL: ${{ needs.resolve.outputs.channel }}
-          VERSION: ${{ needs.resolve.outputs.version }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -Eeuo pipefail
-          gh release download "ibgateway-${CHANNEL}@${VERSION}" \
-            --repo "${REPO}" \
-            --pattern '*.sha256' \
-            --dir ibgateway-checksums
-
-      ###############################################################
-      #   Build ibgateway
-      ###############################################################
-
       - name: Docker meta ibgateway
         id: meta
         uses: docker/metadata-action@v6
@@ -257,30 +228,6 @@ jobs:
             type=raw,value=${{ needs.resolve.outputs.minor }}
             type=raw,value=${{ needs.resolve.outputs.version }}
             type=raw,value=${{ needs.resolve.outputs.channel }}
-
-      - name: Build and push ibgateway
-        id: build
-        uses: docker/build-push-action@v7
-        with:
-          platforms: linux/amd64,linux/arm64
-          context: ./source/${{ needs.resolve.outputs.channel }}
-          file: ./source/${{ needs.resolve.outputs.channel }}/Dockerfile
-          target: ${{ steps.layout.outputs.gateway_target }}
-          build-args: ${{ steps.layout.outputs.build_args }}
-          provenance: true
-          sbom: true
-          # A rebuild must not reuse cached apt layers or a cached moving base tag.
-          pull: ${{ needs.resolve.outputs.rebuild == 'true' }}
-          no-cache: ${{ needs.resolve.outputs.rebuild == 'true' }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          push: ${{ needs.resolve.outputs.dry_run != 'true' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-
-      ###############################################################
-      #   Build tws
-      ###############################################################
 
       - name: Docker meta TWS
         id: meta-tws
@@ -296,39 +243,448 @@ jobs:
             type=raw,value=${{ needs.resolve.outputs.version }}
             type=raw,value=${{ needs.resolve.outputs.channel }}
 
-      # two-file layout: Dockerfile.tws builds FROM ghcr.io/gnzsnz/ib-gateway:<version>. A rebuild (pull: true) uses the gateway pushed just above; under dry_run nothing is pushed, so it uses the previously published gateway.
-      - name: Build and push TWS
-        id: build-tws
+  # One native builder per arch. No QEMU: each runner builds and pushes
+  # only its own platform by digest. merge-gateway below combines the
+  # two digests into the multi-arch tags.
+  build-gateway:
+    name: Build ibgateway (${{ matrix.arch }})
+    needs: [resolve, prep]
+    if: needs.resolve.outputs.skip != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            platform: linux/amd64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      actions: write
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+          path: source
+          lfs: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in ghcr.io
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Pushed by digest so the merge job ships exactly the layers built here.
+      - name: Build and push ibgateway by digest
+        if: needs.resolve.outputs.dry_run != 'true'
+        id: build
         uses: docker/build-push-action@v7
         with:
-          platforms: linux/amd64,linux/arm64
           context: ./source/${{ needs.resolve.outputs.channel }}
-          file: ./${{ steps.layout.outputs.tws_file }}
-          target: ${{ steps.layout.outputs.tws_target }}
-          build-args: ${{ steps.layout.outputs.build_args }}
+          file: ./source/${{ needs.resolve.outputs.channel }}/Dockerfile
+          target: ${{ needs.prep.outputs.gateway_target }}
+          build-args: ${{ needs.prep.outputs.build_args }}
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,"name=ghcr.io/gnzsnz/ib-gateway,gnzsnz/ib-gateway",push-by-digest=true,name-canonical=true,push=true
           provenance: true
           sbom: true
           # A rebuild must not reuse cached apt layers or a cached moving base tag.
           pull: ${{ needs.resolve.outputs.rebuild == 'true' }}
           no-cache: ${{ needs.resolve.outputs.rebuild == 'true' }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          push: ${{ needs.resolve.outputs.dry_run != 'true' }}
-          tags: ${{ steps.meta-tws.outputs.tags }}
-          labels: ${{ steps.meta-tws.outputs.labels }}
+          cache-from: type=gha,scope=publish-gateway-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=publish-gateway-${{ matrix.arch }}
+          labels: ${{ needs.prep.outputs.gateway_labels }}
+
+      # dry_run: validate the Dockerfile natively without pushing anything.
+      - name: Build ibgateway only (dry_run)
+        if: needs.resolve.outputs.dry_run == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: ./source/${{ needs.resolve.outputs.channel }}
+          file: ./source/${{ needs.resolve.outputs.channel }}/Dockerfile
+          target: ${{ needs.prep.outputs.gateway_target }}
+          build-args: ${{ needs.prep.outputs.build_args }}
+          platforms: ${{ matrix.platform }}
+          push: false
+          load: false
+          pull: ${{ needs.resolve.outputs.rebuild == 'true' }}
+          no-cache: ${{ needs.resolve.outputs.rebuild == 'true' }}
+          cache-from: type=gha,scope=publish-gateway-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=publish-gateway-${{ matrix.arch }}
+          labels: ${{ needs.prep.outputs.gateway_labels }}
+
+      - name: Export digest
+        if: needs.resolve.outputs.dry_run != 'true'
+        run: |
+          set -Eeuo pipefail
+          mkdir -p /tmp/digests-gateway
+          digest="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests-gateway/${{ matrix.arch }}-${digest#sha256:}"
+
+      - name: Upload digest
+        if: needs.resolve.outputs.dry_run != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-gateway-${{ matrix.arch }}
+          path: /tmp/digests-gateway/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # Combines the per-arch gateway digests into the multi-arch tags. Runs
+  # (as a no-op) on dry_run so build-tws keeps a stable `needs` chain.
+  merge-gateway:
+    name: Merge ibgateway manifest
+    needs: [resolve, prep, build-gateway]
+    if: needs.resolve.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.merge.outputs.digest }}
+      amd64_digest: ${{ steps.merge.outputs.amd64_digest }}
+      arm64_digest: ${{ steps.merge.outputs.arm64_digest }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - name: Download digests
+        if: needs.resolve.outputs.dry_run != 'true'
+        uses: actions/download-artifact@v8
+        with:
+          path: /tmp/digests-gateway
+          pattern: digests-gateway-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        if: needs.resolve.outputs.dry_run != 'true'
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in ghcr.io
+        if: needs.resolve.outputs.dry_run != 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in Docker Hub
+        if: needs.resolve.outputs.dry_run != 'true'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Create manifest list and push
+        if: needs.resolve.outputs.dry_run != 'true'
+        id: merge
+        env:
+          IMAGE_GHCR: ghcr.io/gnzsnz/ib-gateway
+          TAGS: ${{ needs.prep.outputs.gateway_tags }}
+        working-directory: /tmp/digests-gateway
+        run: |
+          set -Eeuo pipefail
+          tags=()
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then
+              tags+=("$tag")
+            fi
+          done <<< "$TAGS"
+          if [ "${#tags[@]}" -eq 0 ]; then
+            echo "::error::No gateway tags resolved from needs.prep.outputs.gateway_tags"
+            exit 1
+          fi
+          amd64_sha=""
+          arm64_sha=""
+          refs=()
+          shopt -s nullglob
+          files=(*)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::No digest files found in /tmp/digests-gateway"
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            case "$f" in
+              amd64-*) sha="${f#amd64-}" ; amd64_sha="$sha" ;;
+              arm64-*) sha="${f#arm64-}" ; arm64_sha="$sha" ;;
+              sha256-*) sha="${f#sha256-}" ;;
+              *) sha="$f" ; sha="${sha#sha256:}" ;;
+            esac
+            if ! [[ "$sha" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::Unexpected digest file name: $f"
+              exit 1
+            fi
+            refs+=("${IMAGE_GHCR}@sha256:$sha")
+          done
+          if [ -z "$amd64_sha" ] || [ -z "$arm64_sha" ]; then
+            echo "::error::Missing per-arch digest (amd64='${amd64_sha}', arm64='${arm64_sha}')"
+            exit 1
+          fi
+          tag_args=()
+          for t in "${tags[@]}"; do
+            tag_args+=(-t "$t")
+          done
+          echo "Tags: ${tags[*]}"
+          echo "Digests: ${refs[*]}"
+          create_out=$(docker buildx imagetools create "${tag_args[@]}" "${refs[@]}")
+          printf '%s\n' "$create_out"
+          new_digest=$(printf '%s\n' "$create_out" | grep -Eo 'sha256:[0-9a-f]{64}' | head -n 1 || true)
+          if [ -z "$new_digest" ]; then
+            echo "imagetools create printed no digest, inspecting first tag ${tags[0]}"
+            new_digest=$(docker buildx imagetools inspect "${tags[0]}" --format '{{json .Manifest}}' | jq -r '.digest')
+          fi
+          {
+            echo "digest=$new_digest"
+            echo "amd64_digest=sha256:$amd64_sha"
+            echo "arm64_digest=sha256:$arm64_sha"
+          } >> "$GITHUB_OUTPUT"
+          echo "Published digest: $new_digest"
+
+  # two-file layout: Dockerfile.tws builds FROM ghcr.io/gnzsnz/ib-gateway:<version>.
+  # merge-gateway runs first, so this pulls the gateway just pushed above; under
+  # dry_run nothing is pushed, so it uses the previously published gateway.
+  build-tws:
+    name: Build TWS (${{ matrix.arch }})
+    needs: [resolve, prep, merge-gateway]
+    if: needs.resolve.outputs.skip != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            platform: linux/amd64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      actions: write
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+          path: source
+          lfs: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in ghcr.io
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Pushed by digest so the release job ships exactly the layers built here.
+      - name: Build and push TWS by digest
+        if: needs.resolve.outputs.dry_run != 'true'
+        id: build-tws
+        uses: docker/build-push-action@v7
+        with:
+          context: ./source/${{ needs.resolve.outputs.channel }}
+          file: ./${{ needs.prep.outputs.tws_file }}
+          target: ${{ needs.prep.outputs.tws_target }}
+          build-args: ${{ needs.prep.outputs.build_args }}
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,"name=ghcr.io/gnzsnz/tws-rdesktop,gnzsnz/tws-rdesktop",push-by-digest=true,name-canonical=true,push=true
+          provenance: true
+          sbom: true
+          # A rebuild must not reuse cached apt layers or a cached moving base tag.
+          pull: ${{ needs.resolve.outputs.rebuild == 'true' }}
+          no-cache: ${{ needs.resolve.outputs.rebuild == 'true' }}
+          cache-from: type=gha,scope=publish-tws-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=publish-tws-${{ matrix.arch }}
+          labels: ${{ needs.prep.outputs.tws_labels }}
+
+      # dry_run: validate the Dockerfile natively without pushing anything.
+      - name: Build TWS only (dry_run)
+        if: needs.resolve.outputs.dry_run == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: ./source/${{ needs.resolve.outputs.channel }}
+          file: ./${{ needs.prep.outputs.tws_file }}
+          target: ${{ needs.prep.outputs.tws_target }}
+          build-args: ${{ needs.prep.outputs.build_args }}
+          platforms: ${{ matrix.platform }}
+          push: false
+          load: false
+          pull: ${{ needs.resolve.outputs.rebuild == 'true' }}
+          no-cache: ${{ needs.resolve.outputs.rebuild == 'true' }}
+          cache-from: type=gha,scope=publish-tws-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=publish-tws-${{ matrix.arch }}
+          labels: ${{ needs.prep.outputs.tws_labels }}
+
+      - name: Export digest
+        if: needs.resolve.outputs.dry_run != 'true'
+        run: |
+          set -Eeuo pipefail
+          mkdir -p /tmp/digests-tws
+          digest="${{ steps.build-tws.outputs.digest }}"
+          touch "/tmp/digests-tws/${{ matrix.arch }}-${digest#sha256:}"
+
+      - name: Upload digest
+        if: needs.resolve.outputs.dry_run != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-tws-${{ matrix.arch }}
+          path: /tmp/digests-tws/*
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Merge TWS, sign and release
+    needs: [resolve, prep, merge-gateway, build-tws]
+    if: needs.resolve.outputs.skip != 'true' && needs.resolve.outputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+          path: source
+          lfs: true
+
+      - name: Download TWS digests
+        uses: actions/download-artifact@v8
+        with:
+          path: /tmp/digests-tws
+          pattern: digests-tws-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in ghcr.io
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Create TWS manifest list and push
+        id: merge-tws
+        env:
+          IMAGE_GHCR: ghcr.io/gnzsnz/tws-rdesktop
+          TAGS: ${{ needs.prep.outputs.tws_tags }}
+        working-directory: /tmp/digests-tws
+        run: |
+          set -Eeuo pipefail
+          tags=()
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then
+              tags+=("$tag")
+            fi
+          done <<< "$TAGS"
+          if [ "${#tags[@]}" -eq 0 ]; then
+            echo "::error::No TWS tags resolved from needs.prep.outputs.tws_tags"
+            exit 1
+          fi
+          amd64_sha=""
+          arm64_sha=""
+          refs=()
+          shopt -s nullglob
+          files=(*)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::No digest files found in /tmp/digests-tws"
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            case "$f" in
+              amd64-*) sha="${f#amd64-}" ; amd64_sha="$sha" ;;
+              arm64-*) sha="${f#arm64-}" ; arm64_sha="$sha" ;;
+              sha256-*) sha="${f#sha256-}" ;;
+              *) sha="$f" ; sha="${sha#sha256:}" ;;
+            esac
+            if ! [[ "$sha" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::Unexpected digest file name: $f"
+              exit 1
+            fi
+            refs+=("${IMAGE_GHCR}@sha256:$sha")
+          done
+          if [ -z "$amd64_sha" ] || [ -z "$arm64_sha" ]; then
+            echo "::error::Missing per-arch digest (amd64='${amd64_sha}', arm64='${arm64_sha}')"
+            exit 1
+          fi
+          tag_args=()
+          for t in "${tags[@]}"; do
+            tag_args+=(-t "$t")
+          done
+          echo "Tags: ${tags[*]}"
+          echo "Digests: ${refs[*]}"
+          create_out=$(docker buildx imagetools create "${tag_args[@]}" "${refs[@]}")
+          printf '%s\n' "$create_out"
+          new_digest=$(printf '%s\n' "$create_out" | grep -Eo 'sha256:[0-9a-f]{64}' | head -n 1 || true)
+          if [ -z "$new_digest" ]; then
+            echo "imagetools create printed no digest, inspecting first tag ${tags[0]}"
+            new_digest=$(docker buildx imagetools inspect "${tags[0]}" --format '{{json .Manifest}}' | jq -r '.digest')
+          fi
+          {
+            echo "digest=$new_digest"
+            echo "amd64_digest=sha256:$amd64_sha"
+            echo "arm64_digest=sha256:$arm64_sha"
+          } >> "$GITHUB_OUTPUT"
+          echo "Published digest: $new_digest"
+
+      # Runs on every path: a missing installer release fails before any signing.
+      - name: Fetch IB Gateway installer checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHANNEL: ${{ needs.resolve.outputs.channel }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -Eeuo pipefail
+          gh release download "ibgateway-${CHANNEL}@${VERSION}" \
+            --repo "${REPO}" \
+            --pattern '*.sha256' \
+            --dir ibgateway-checksums
 
       ###############################################################
       #   Sign, generate verification evidence, create release
       ###############################################################
       - name: Install cosign
-        if: needs.resolve.outputs.dry_run != 'true'
         uses: sigstore/cosign-installer@v3
 
       - name: Sign images (keyless)
-        if: needs.resolve.outputs.dry_run != 'true'
         env:
-          GW_DIGEST: ${{ steps.build.outputs.digest }}
-          TWS_DIGEST: ${{ steps.build-tws.outputs.digest }}
+          GW_DIGEST: ${{ needs.merge-gateway.outputs.digest }}
+          TWS_DIGEST: ${{ steps.merge-tws.outputs.digest }}
         run: |
           set -Eeuo pipefail
           cosign sign --yes "ghcr.io/gnzsnz/ib-gateway@${GW_DIGEST}"
@@ -339,14 +695,18 @@ jobs:
       - name: Collect release evidence
         if: needs.resolve.outputs.rebuild != 'true'
         env:
-          GW_DIGEST: ${{ steps.build.outputs.digest }}
-          TWS_DIGEST: ${{ steps.build-tws.outputs.digest }}
+          GW_DIGEST: ${{ needs.merge-gateway.outputs.digest }}
+          GW_AMD64_DIGEST: ${{ needs.merge-gateway.outputs.amd64_digest }}
+          GW_ARM64_DIGEST: ${{ needs.merge-gateway.outputs.arm64_digest }}
+          TWS_DIGEST: ${{ steps.merge-tws.outputs.digest }}
+          TWS_AMD64_DIGEST: ${{ steps.merge-tws.outputs.amd64_digest }}
+          TWS_ARM64_DIGEST: ${{ steps.merge-tws.outputs.arm64_digest }}
           TAG: ${{ needs.resolve.outputs.tag }}
           CHANNEL: ${{ needs.resolve.outputs.channel }}
           VERSION: ${{ needs.resolve.outputs.version }}
-          LAYOUT: ${{ steps.layout.outputs.layout }}
-          UBUNTU_PINNED: ${{ steps.layout.outputs.ubuntu_pinned }}
-          TWS_PINNED: ${{ steps.layout.outputs.tws_pinned }}
+          LAYOUT: ${{ needs.prep.outputs.layout }}
+          UBUNTU_PINNED: ${{ needs.prep.outputs.ubuntu_pinned }}
+          TWS_PINNED: ${{ needs.prep.outputs.tws_pinned }}
         run: |
           set -Eeuo pipefail
           gw_digest="${GW_DIGEST}"
@@ -366,7 +726,11 @@ jobs:
             echo "- TWS base (pinned): ${TWS_PINNED:-not pinned (two-file layout)}"
             echo "- Published ib-gateway digest: ${gw_digest}"
             echo "- Published tws-rdesktop digest: ${tws_digest}"
-            echo "- Platforms: linux/amd64,linux/arm64"
+            echo "- ib-gateway amd64 digest: ${GW_AMD64_DIGEST}"
+            echo "- ib-gateway arm64 digest: ${GW_ARM64_DIGEST}"
+            echo "- tws-rdesktop amd64 digest: ${TWS_AMD64_DIGEST}"
+            echo "- tws-rdesktop arm64 digest: ${TWS_ARM64_DIGEST}"
+            echo "- Platforms: linux/amd64,linux/arm64 (native per-arch runners, no QEMU)"
             echo "- Registries: ghcr.io/gnzsnz/ib-gateway, docker.io/gnzsnz/ib-gateway, ghcr.io/gnzsnz/tws-rdesktop, docker.io/gnzsnz/tws-rdesktop"
             echo
             echo "Tags \`${TAG}\` and channel-latest float; pin by tag or digest for reproducibility."
@@ -375,7 +739,7 @@ jobs:
             echo
             echo "Checksums from release \`ibgateway-${CHANNEL}@${VERSION}\`, as fetched by the \`setup\` stage:"
             echo '```'
-            cat ibgateway-checksums/*.sha256
+            cat ./ibgateway-checksums/*.sha256
             echo '```'
             echo
             echo "### Verify"
@@ -387,10 +751,15 @@ jobs:
             echo "  --certificate-identity ${identity} \\"
             echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
             echo
-            echo "docker buildx imagetools inspect ghcr.io/gnzsnz/ib-gateway@${gw_digest} --format '{{json .SBOM}}'"
-            echo "docker buildx imagetools inspect ghcr.io/gnzsnz/ib-gateway@${gw_digest} --format '{{json .Provenance}}'"
-            echo "docker buildx imagetools inspect ghcr.io/gnzsnz/tws-rdesktop@${tws_digest} --format '{{json .SBOM}}'"
-            echo "docker buildx imagetools inspect ghcr.io/gnzsnz/tws-rdesktop@${tws_digest} --format '{{json .Provenance}}'"
+            echo "# Attestations live on the per-arch manifests, not the index:"
+            echo "docker buildx imagetools inspect ghcr.io/gnzsnz/ib-gateway@${GW_AMD64_DIGEST} --format '{{json .Provenance}}'"
+            echo "docker buildx imagetools inspect ghcr.io/gnzsnz/ib-gateway@${GW_AMD64_DIGEST} --format '{{json .SBOM}}'"
+            echo "docker buildx imagetools inspect ghcr.io/gnzsnz/ib-gateway@${GW_ARM64_DIGEST} --format '{{json .Provenance}}'"
+            echo "docker buildx imagetools inspect ghcr.io/gnzsnz/ib-gateway@${GW_ARM64_DIGEST} --format '{{json .SBOM}}'"
+            echo "docker buildx imagetools inspect ghcr.io/gnzsnz/tws-rdesktop@${TWS_AMD64_DIGEST} --format '{{json .Provenance}}'"
+            echo "docker buildx imagetools inspect ghcr.io/gnzsnz/tws-rdesktop@${TWS_AMD64_DIGEST} --format '{{json .SBOM}}'"
+            echo "docker buildx imagetools inspect ghcr.io/gnzsnz/tws-rdesktop@${TWS_ARM64_DIGEST} --format '{{json .Provenance}}'"
+            echo "docker buildx imagetools inspect ghcr.io/gnzsnz/tws-rdesktop@${TWS_ARM64_DIGEST} --format '{{json .SBOM}}'"
             echo '```'
           } > BUILD_INFO.md
 
@@ -401,7 +770,7 @@ jobs:
             -e "/^[[:space:]]*image:/s#ghcr.io/gnzsnz/tws-rdesktop:latest#ghcr.io/gnzsnz/tws-rdesktop@${tws_digest}#g" \
             source/tws-docker-compose.yml > tws-compose.release.yml
           cp ibgateway-checksums/*.sha256 .
-          sha256sum compose.release.yml tws-compose.release.yml *.sh.sha256 > SHA256SUMS
+          sha256sum compose.release.yml tws-compose.release.yml ./*.sh.sha256 > SHA256SUMS
 
       - name: Create release
         if: needs.resolve.outputs.rebuild != 'true'
@@ -421,17 +790,21 @@ jobs:
       #   Weekly rebuild: record the rebuild in the tag's release
       ###############################################################
       - name: Collect rebuild evidence
-        if: needs.resolve.outputs.rebuild == 'true' && needs.resolve.outputs.dry_run != 'true'
+        if: needs.resolve.outputs.rebuild == 'true'
         env:
-          GW_DIGEST: ${{ steps.build.outputs.digest }}
-          TWS_DIGEST: ${{ steps.build-tws.outputs.digest }}
+          GW_DIGEST: ${{ needs.merge-gateway.outputs.digest }}
+          GW_AMD64_DIGEST: ${{ needs.merge-gateway.outputs.amd64_digest }}
+          GW_ARM64_DIGEST: ${{ needs.merge-gateway.outputs.arm64_digest }}
+          TWS_DIGEST: ${{ steps.merge-tws.outputs.digest }}
+          TWS_AMD64_DIGEST: ${{ steps.merge-tws.outputs.amd64_digest }}
+          TWS_ARM64_DIGEST: ${{ steps.merge-tws.outputs.arm64_digest }}
           TAG: ${{ needs.resolve.outputs.tag }}
           CHANNEL: ${{ needs.resolve.outputs.channel }}
           VERSION: ${{ needs.resolve.outputs.version }}
           MINOR: ${{ needs.resolve.outputs.minor }}
-          LAYOUT: ${{ steps.layout.outputs.layout }}
-          UBUNTU_PINNED: ${{ steps.layout.outputs.ubuntu_pinned }}
-          TWS_PINNED: ${{ steps.layout.outputs.tws_pinned }}
+          LAYOUT: ${{ needs.prep.outputs.layout }}
+          UBUNTU_PINNED: ${{ needs.prep.outputs.ubuntu_pinned }}
+          TWS_PINNED: ${{ needs.prep.outputs.tws_pinned }}
           EVENT: ${{ github.event_name }}
         run: |
           set -Eeuo pipefail
@@ -450,7 +823,11 @@ jobs:
             echo "- Ubuntu base (pinned): ${UBUNTU_PINNED:-not pinned (two-file layout)}"
             echo "- TWS base (pinned): ${TWS_PINNED:-not pinned (two-file layout)}"
             echo "- ib-gateway digest: ${GW_DIGEST}"
+            echo "- ib-gateway amd64 digest: ${GW_AMD64_DIGEST}"
+            echo "- ib-gateway arm64 digest: ${GW_ARM64_DIGEST}"
             echo "- tws-rdesktop digest: ${TWS_DIGEST}"
+            echo "- tws-rdesktop amd64 digest: ${TWS_AMD64_DIGEST}"
+            echo "- tws-rdesktop arm64 digest: ${TWS_ARM64_DIGEST}"
             echo "- Moved tags: ${CHANNEL}, ${MINOR}, ${VERSION} on ghcr.io and Docker Hub"
             echo
             echo "Rebuilt images are signed by the workflow on the default branch, not by the tag; verify with this identity."
@@ -468,7 +845,7 @@ jobs:
           } > REBUILD.md
 
       - name: Append rebuild entry to release
-        if: needs.resolve.outputs.rebuild == 'true' && needs.resolve.outputs.dry_run != 'true'
+        if: needs.resolve.outputs.rebuild == 'true'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.resolve.outputs.tag }}
