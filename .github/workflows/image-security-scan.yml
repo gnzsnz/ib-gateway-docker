@@ -14,10 +14,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        image: [ib-gateway, tws-rdesktop]
         channel: [stable, latest]
         arch: [amd64, arm64]
     env:
-      IMAGE: ghcr.io/gnzsnz/ib-gateway:${{ matrix.channel }}
+      IMAGE: ghcr.io/gnzsnz/${{ matrix.image }}:${{ matrix.channel }}
       PLATFORM: linux/${{ matrix.arch }}
       TRIVY_VERSION: '0.76.2'
     steps:
@@ -31,9 +32,9 @@ jobs:
           path: |
             ~/.cache/trivy/db
             ~/.cache/trivy/java-db
-          key: trivy-db-${{ runner.os }}-${{ env.TRIVY_VERSION }}-${{ matrix.channel }}-${{ matrix.arch }}-${{ steps.cache-week.outputs.value }}
+          key: trivy-db-${{ runner.os }}-${{ env.TRIVY_VERSION }}-${{ matrix.image }}-${{ matrix.channel }}-${{ matrix.arch }}-${{ steps.cache-week.outputs.value }}
           restore-keys: |
-            trivy-db-${{ runner.os }}-${{ env.TRIVY_VERSION }}-${{ matrix.channel }}-${{ matrix.arch }}-
+            trivy-db-${{ runner.os }}-${{ env.TRIVY_VERSION }}-${{ matrix.image }}-${{ matrix.channel }}-${{ matrix.arch }}-
 
       - name: Install Trivy
         env:
@@ -52,12 +53,12 @@ jobs:
         run: |
           trivy image --image-src remote --platform "$PLATFORM" --scanners vuln \
             --exit-code 0 --timeout 15m --format json --output trivy.json "$IMAGE"
-          trivy convert --format sarif --severity HIGH,CRITICAL --output trivy.sarif trivy.json
+          trivy convert --format sarif --severity MEDIUM,HIGH,CRITICAL --output trivy.sarif trivy.json
 
       - name: Save scan reports
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: trivy-ib-gateway-${{ matrix.channel }}-${{ matrix.arch }}
+          name: trivy-${{ matrix.image }}-${{ matrix.channel }}-${{ matrix.arch }}
           path: |
             trivy.json
             trivy.sarif
@@ -65,7 +66,7 @@ jobs:
 
   upload-sarif:
     needs: scan
-    if: vars.TRIVY_UPLOAD_SARIF == 'true' && github.ref_name == github.event.repository.default_branch
+    if: github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -73,6 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        image: [ib-gateway, tws-rdesktop]
         channel: [stable, latest]
         arch: [amd64, arm64]
     steps:
@@ -85,11 +87,43 @@ jobs:
       - name: Download scan report
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: trivy-ib-gateway-${{ matrix.channel }}-${{ matrix.arch }}
+          name: trivy-${{ matrix.image }}-${{ matrix.channel }}-${{ matrix.arch }}
 
       - name: Upload to GitHub code scanning
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           sarif_file: trivy.sarif
-          category: trivy-ib-gateway-${{ matrix.channel }}-${{ matrix.arch }}
+          category: trivy-${{ matrix.image }}-${{ matrix.channel }}-${{ matrix.arch }}
           checkout_path: ${{ github.workspace }}/source
+
+  # File one issue per image:channel when the scan finds fixable HIGH/CRITICAL
+  # vulnerabilities. The scan itself always exits 0 and scheduled runs send no
+  # notification, so without this the JSON/SARIF artifacts are write-only --
+  # that is how CVE-2026-136270 / CVE-2026-143951 (issue #485) shipped without
+  # any signal from this workflow.
+  report:
+    needs: scan
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Download all scan reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: trivy-*
+          path: reports
+          merge-multiple: false
+
+      - name: Check out reporter script
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          path: source
+          persist-credentials: false
+          sparse-checkout: .github/workflows/trivy-report.py
+
+      - name: File or close findings issues
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 source/.github/workflows/trivy-report.py
