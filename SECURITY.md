@@ -22,9 +22,13 @@ severities and a SARIF report for MEDIUM and above. SARIF uploads to GitHub
 code scanning automatically on the default branch (enable code scanning for the
 repository to see the alerts). Findings are informational: the scan itself always
 exits 0 and the workflow runs independently of image publishing. Review open
-alerts under Security → Code scanning (Tool: Trivy). The Monday stable rebuild
-picks up OS fixes automatically; `latest` needs a Gateway version bump or a
-manual rebuild.
+alerts under Security → Code scanning (Tool: Trivy). How fixes ship depends on
+the image and channel: the Monday scheduled rebuild republishes `stable` for
+both `ib-gateway` and `tws-rdesktop`, picking up OS fixes automatically; the
+`latest` tags rebuild only on the next Gateway version bump, so their OS
+findings wait for a new release (or a manual rebuild). Note `tws-rdesktop`
+also floats on `rdesktop-xfce:latest` -- its base updates alone do not
+trigger a rebuild here.
 See the [IB Gateway JAR findings][jar-findings] for the scan baseline and
 reproduction steps.
 
