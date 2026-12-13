@@ -170,6 +170,11 @@ jobs:
             exit 1
           fi
 
+      # imagetools inspect needs a buildx builder; runners ship one today
+      # but only setup-buildx-action guarantees it.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
       # The tag decides the layout, so after the flip a rebuild of an IBC-era
       # stable tag still takes the two-file path (F33).
       - name: Detect channel layout
