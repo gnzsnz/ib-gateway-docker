@@ -683,4 +683,7 @@ https://github.com/gnzsnz/ib-gateway-docker/raw/gh-pages/ibgateway-releases/ibga
 
 Repository stars over time.
 
-[![Stargazers over time](https://starchart.cc/gnzsnz/ib-gateway-docker.svg?variant=adaptive)](https://starchart.cc/gnzsnz/ib-gateway-docker)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/gnzsnz/ib-gateway-docker/star-history/assets/my-star-history/star-history-dark.svg">
+  <img alt="Repository stars over time" src="https://raw.githubusercontent.com/gnzsnz/ib-gateway-docker/star-history/assets/my-star-history/star-history-light.svg">
+</picture>
