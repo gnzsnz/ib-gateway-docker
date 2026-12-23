@@ -1,0 +1,137 @@
+name: GHCR Stats
+
+on:
+  schedule:
+    - cron: "23 4 * * 1" # Mondays 04:23 UTC, after publish (04:00) and star-history (04:17)
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ghcr-stats
+  cancel-in-progress: false
+
+env:
+  STATS_BRANCH: ghcr-stats
+
+jobs:
+  # No API exposes GHCR pull counts: scrape the public package pages.
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Scrape package pages
+        shell: python
+        run: |
+          import json, os, sys, urllib.error, urllib.request
+          from datetime import datetime, timezone
+          from html.parser import HTMLParser
+
+          REPO = os.environ["GITHUB_REPOSITORY"]
+          BRANCH = os.environ["STATS_BRANCH"]
+          PACKAGES = ("ib-gateway", "tws-rdesktop")
+
+
+          class CountParser(HTMLParser):
+              """First numeric title attribute after the "Total downloads" label."""
+
+              def __init__(self):
+                  super().__init__()
+                  self.armed = False
+                  self.count = None
+
+              def handle_data(self, data):
+                  if data.strip() == "Total downloads":
+                      self.armed = True
+
+              def handle_starttag(self, tag, attrs):
+                  if self.armed and self.count is None:
+                      title = dict(attrs).get("title") or ""
+                      if title.isdigit():
+                          self.count = int(title)
+
+
+          def fetch(url):
+              with urllib.request.urlopen(url, timeout=30) as resp:
+                  return resp.read().decode()
+
+
+          def compact(n):
+              for div, unit in ((10**9, "B"), (10**6, "M"), (10**3, "K")):
+                  if n >= div:
+                      return f"{n / div:.1f}".removesuffix(".0") + unit
+              return str(n)
+
+
+          counts = {}
+          for pkg in PACKAGES:
+              parser = CountParser()
+              parser.feed(fetch(f"https://github.com/{REPO}/pkgs/container/{pkg}"))
+              if parser.count is None:
+                  sys.exit(f"{pkg}: 'Total downloads' not found, package page markup changed")
+              counts[pkg] = parser.count
+          total = sum(counts.values())
+
+          try:
+              previous = json.loads(fetch(f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/ghcr-stats.json"))
+          except urllib.error.HTTPError as err:
+              if err.code != 404:  # 404: first run, branch not created yet
+                  raise
+              previous = {}
+          if total < previous.get("downloads", 0):
+              sys.exit(f"total {total} is lower than last published {previous['downloads']}: check the scrape")
+
+          os.makedirs("out")
+          with open("out/ghcr-stats.json", "w") as f:
+              json.dump({
+                  "last_updated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  "downloads": total,
+                  "packages": counts,
+              }, f, indent=2)
+              f.write("\n")
+          with open("out/ghcr-pulls.json", "w") as f:  # shields.io endpoint badge schema
+              json.dump({"schemaVersion": 1, "label": "GHCR pulls", "message": compact(total), "color": "blue"}, f)
+              f.write("\n")
+          print(json.dumps(counts), total, compact(total))
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ghcr-stats
+          path: out/
+          retention-days: 7
+
+  # Write token only here, with no third-party code in the job.
+  publish:
+    needs: scrape
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ghcr-stats
+          path: out
+      - name: Push to orphan branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git init -q -b "$STATS_BRANCH" stats
+          cd stats
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Fetch failure means first run: stay on the unborn orphan branch.
+          if git fetch -q --depth 1 "$remote" "$STATS_BRANCH"; then
+            git checkout -q -B "$STATS_BRANCH" FETCH_HEAD
+          fi
+          cp ../out/*.json .
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No change, nothing to push"
+            exit 0
+          fi
+          # [skip ci]: on-push-n-pr.yml builds on push to any branch.
+          git commit -q -m "chore: update GHCR stats [skip ci]"
+          git push -q "$remote" "HEAD:$STATS_BRANCH"
