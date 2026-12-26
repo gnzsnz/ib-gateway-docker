@@ -28,10 +28,10 @@ jobs:
       - name: Get Latest Version
         id: version
         run: |
-          res=$(curl -s https://download2.interactivebrokers.com/installers/tws/${{ matrix.channel }}-standalone/version.json | sed 's/tws${{ matrix.channel }}_callback(//g;s/);//g')
-          build_version=$(jq -r '.buildVersion' <<< "$res")
+          res=$(curl -fsSL https://download2.interactivebrokers.com/installers/tws/${{ matrix.channel }}-standalone/version.json | sed 's/tws${{ matrix.channel }}_callback(//g;s/);//g')
+          build_version=$(jq -er '.buildVersion' <<< "$res")
           #build_dateTime=$(jq -r '.buildDateTime' <<< "$res")
-          echo "build_version=$build_version" >> $GITHUB_OUTPUT
+          echo "build_version=$build_version" >> "$GITHUB_OUTPUT"
           #echo "build_dateTime=$build_dateTime" >> $GITHUB_OUTPUT
 
       - name: Check if there is an update
@@ -42,9 +42,9 @@ jobs:
           gh release list > /tmp/ibgateway-releases
           if grep -qF '${{ matrix.channel }}@${{ steps.version.outputs.build_version }}' /tmp/ibgateway-releases
           then
-            echo "has_update=false" >> $GITHUB_OUTPUT
+            echo "has_update=false" >> "$GITHUB_OUTPUT"
           else
-            echo "has_update=true" >> $GITHUB_OUTPUT
+            echo "has_update=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Download
@@ -55,7 +55,7 @@ jobs:
           do
             download_url="https://download2.interactivebrokers.com/installers/ibgateway/${{ matrix.channel }}-standalone/ibgateway-${{ matrix.channel }}-standalone-linux-${arch}.sh"
             dest="ibgateway-${{ steps.version.outputs.build_version }}-standalone-linux-${arch}.sh"
-            curl -sSL "$download_url" --output "$dest"
+            curl -fsSL "$download_url" --output "$dest"
             sha256sum "$dest" > "${dest}.sha256"
           done
 
@@ -82,28 +82,36 @@ jobs:
           if [ ${{ matrix.channel }} = 'latest' ]; then
             # set latest
             export LATEST_VERSION=${{ steps.version.outputs.build_version }}
-            export LATEST_MINOR=$(echo $LATEST_VERSION | cut -d '.' -f1,2)
+            LATEST_MINOR=$(echo "$LATEST_VERSION" | cut -d '.' -f1,2)
+            export LATEST_MINOR
 
             # set stable
-            export STABLE_VERSION=$(grep 'ENV IB_GATEWAY_VERSION=' $_stable_dockerfile | head -1 | cut -d '=' -f2)
-            export STABLE_MINOR=$(echo $STABLE_VERSION| cut -d '.' -f1,2)
+            STABLE_VERSION=$(grep 'ENV IB_GATEWAY_VERSION=' "$_stable_dockerfile" | head -1 | cut -d '=' -f2)
+            export STABLE_VERSION
+            STABLE_MINOR=$(echo "$STABLE_VERSION"| cut -d '.' -f1,2)
+            export STABLE_MINOR
 
           elif [ ${{ matrix.channel }} = 'stable' ]; then
             # set STABLE
             export STABLE_VERSION=${{ steps.version.outputs.build_version }}
-            export STABLE_MINOR=$(echo $STABLE_VERSION | cut -d '.' -f1,2)
+            STABLE_MINOR=$(echo "$STABLE_VERSION" | cut -d '.' -f1,2)
+            export STABLE_MINOR
             # set LATEST
-            export LATEST_VERSION=$(grep 'ENV IB_GATEWAY_VERSION=' $_latest_dockerfile | head -1 | cut -d '=' -f2)
-            export LATEST_MINOR=$(echo $LATEST_VERSION| cut -d '.' -f1,2)
+            LATEST_VERSION=$(grep 'ENV IB_GATEWAY_VERSION=' "$_latest_dockerfile" | head -1 | cut -d '=' -f2)
+            export LATEST_VERSION
+            LATEST_MINOR=$(echo "$LATEST_VERSION"| cut -d '.' -f1,2)
+            export LATEST_MINOR
           else
             echo "invalid channel: ${{ matrix.channel }}"
             exit 1
           fi
           # ibcontroller
-          export IBCONTROLLER_VERSION="$(grep 'ENV IBCONTROLLER_VERSION' Dockerfile.template|cut -d '=' -f 2)"
+          IBCONTROLLER_VERSION="$(grep 'ENV IBCONTROLLER_VERSION' Dockerfile.template|cut -d '=' -f 2)"
+          export IBCONTROLLER_VERSION
           # show in log
           echo "$LATEST_VERSION,$LATEST_MINOR,$STABLE_VERSION,$STABLE_MINOR,$IBCONTROLLER_VERSION"
           # replace variables
+          # shellcheck disable=SC2016
           envsubst '$LATEST_VERSION,$LATEST_MINOR,$STABLE_VERSION,$STABLE_MINOR,$IBCONTROLLER_VERSION' < template_README.md > README.md
 
       - name: Create PR
@@ -117,6 +125,7 @@ jobs:
           git pull
           git checkout -b "$t_branch" origin/master
           git add '${{ matrix.channel }}' README.md
+          # shellcheck disable=SC2016
           git commit -m 'Update `${{ matrix.channel }}` to `${{ steps.version.outputs.build_version }}`'
           git push --set-upstream origin "$t_branch"
 
