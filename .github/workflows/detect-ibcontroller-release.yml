@@ -13,6 +13,12 @@ defaults:
 env:
   IBCONTROLLER_PACKAGE: py-ib-controller
   BRANCH_PREFIX: IBCONTROLLER-update
+
+# Pushes the IBCONTROLLER-update branch and opens the PR.
+permissions:
+  contents: write
+  pull-requests: write
+
 jobs:
   detect-release:
     name: Detect Release
@@ -27,13 +33,13 @@ jobs:
         id: version
         run: |
           CURRENT_IBCONTROLLER="$(grep 'ENV IBCONTROLLER_VERSION' Dockerfile.template|cut -d '=' -f 2)"
-          echo "CURRENT_IBCONTROLLER=$CURRENT_IBCONTROLLER" >> $GITHUB_OUTPUT
+          echo "CURRENT_IBCONTROLLER=$CURRENT_IBCONTROLLER" >> "$GITHUB_OUTPUT"
 
       - name: Get ibcontroller latest version
         id: ibcontroller_version
         run: |
-          IBCONTROLLER_LATEST="$(curl -sSL "https://pypi.org/pypi/${{ env.IBCONTROLLER_PACKAGE }}/json" | jq -r '.info.version')"
-          echo "IBCONTROLLER_LATEST=$IBCONTROLLER_LATEST" >> $GITHUB_OUTPUT
+          IBCONTROLLER_LATEST="$(curl -fsSL "https://pypi.org/pypi/${{ env.IBCONTROLLER_PACKAGE }}/json" | jq -er '.info.version')"
+          echo "IBCONTROLLER_LATEST=$IBCONTROLLER_LATEST" >> "$GITHUB_OUTPUT"
 
       - name: Verify latest version
         id: verify_latest
@@ -47,7 +53,7 @@ jobs:
             update="true"
           fi
 
-          echo "update=$update" >> $GITHUB_OUTPUT
+          echo "update=$update" >> "$GITHUB_OUTPUT"
 
       - name: Check if branch already exists
         id: verify_branch
@@ -55,13 +61,15 @@ jobs:
         run: |
           latest=${{ steps.ibcontroller_version.outputs.IBCONTROLLER_LATEST }}
           prefix=${{ env.BRANCH_PREFIX }}
-          search=${prefix}-${latest}
+          branch="${prefix}-${latest}"
 
-          if [ "$(git branch --list | grep ${search})" ]; then
-            echo "BRANCH_EXISTS=true" >> $GITHUB_OUTPUT
-          else
-            echo "BRANCH_EXISTS=false" >> $GITHUB_OUTPUT
-          fi
+          rc=0
+          git ls-remote --exit-code --heads origin "refs/heads/${branch}" || rc=$?
+          case "$rc" in
+            0) echo "BRANCH_EXISTS=true" >> "$GITHUB_OUTPUT" ;;
+            2) echo "BRANCH_EXISTS=false" >> "$GITHUB_OUTPUT" ;; # no matching ref
+            *) exit "$rc" ;;
+          esac
 
       - name: Create Pull Request
         if: ${{ steps.verify_branch.outputs.BRANCH_EXISTS == 'false' }}
