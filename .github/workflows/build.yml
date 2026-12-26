@@ -10,11 +10,27 @@ on:
 env:
   CHANNEL: ${{ inputs.channel }}
 
+# Build-only: checkout plus the type=gha build cache, nothing else.
+permissions:
+  contents: read
+  actions: write
+
 jobs:
   build:
-    name: Build ibgateway & TWS
+    name: Build ibgateway & TWS (${{ matrix.arch }})
 
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            platform: linux/amd64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
+
+    runs-on: ${{ matrix.runner }}
 
     steps:
 
@@ -24,10 +40,8 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-        with:
-          platforms: linux/amd64,linux/arm64
+      # Native per-arch runners: no QEMU. Each runner builds only its
+      # own platform, so apt/IB installer/Java run at full speed.
 
       ###############################################################
       #   Build ibgateway
@@ -51,11 +65,11 @@ jobs:
         with:
           push: false
           load: false
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ matrix.platform }}
           context: ./${{ env.CHANNEL }}
           target: gateway
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=build-${{ env.CHANNEL }}-gateway-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=build-${{ env.CHANNEL }}-gateway-${{ matrix.arch }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
@@ -81,10 +95,10 @@ jobs:
         with:
           push: false
           load: false
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ matrix.platform }}
           context: ./${{ env.CHANNEL }}
           target: tws
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=build-${{ env.CHANNEL }}-tws-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=build-${{ env.CHANNEL }}-tws-${{ matrix.arch }}
           tags: ${{ steps.meta-tws.outputs.tags }}
           labels: ${{ steps.meta-tws.outputs.labels }}

@@ -13,6 +13,12 @@ defaults:
 env:
   IBCONTROLLER_PACKAGE: py-ib-controller
   BRANCH_PREFIX: IBCONTROLLER-update
+
+# Pushes the IBCONTROLLER-update branch and opens the PR.
+permissions:
+  contents: write
+  pull-requests: write
+
 jobs:
   detect-release:
     name: Detect Release
