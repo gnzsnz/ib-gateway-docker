@@ -1,8 +1,8 @@
 {
-  "last_updated": "2026-12-23T21:46:43Z",
-  "downloads": 1180240,
+  "last_updated": "2026-12-28T13:28:50Z",
+  "downloads": 1213952,
   "packages": {
-    "ib-gateway": 1163004,
-    "tws-rdesktop": 17236
+    "ib-gateway": 1196397,
+    "tws-rdesktop": 17555
   }
 }
