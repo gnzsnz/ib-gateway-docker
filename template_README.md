@@ -157,24 +157,27 @@ All environment variables are common between ibgateway and TWS image, unless spe
 | Variable | Description | Default |
 | --- | --- | --- |
 | `IBC_USERID`  | The TWS/Gateway **username**. |   |
+| `IBC_USERID_FILE` | The file containing the username. Wins over `IBC_USERID`. See [credentials section](#credentials). | **not defined** |
 | `IBC_PASSWORD` | The TWS/Gateway **password**.  |   |
 | `IBC_PASSWORD_FILE` | The file containing the password. See [credentials section](#credentials). |   |
 | `IBC_TRADING_MODE` | **live** or **paper**. **both** starts ib-gateway or TWS in live AND paper mode in parallel within the container. | **paper** |
 | `IBC_USERID_PAPER`  | If `IBC_TRADING_MODE=both`, the paper account username (image-only: fed to the second process, no ibcontroller-side pair) | **not defined** |
 | `IBC_PASSWORD_PAPER` | If `IBC_TRADING_MODE=both`, the paper account password (image-only)  | **not defined**  |
 | `IBC_PASSWORD_PAPER_FILE` | Same as above, from a file. See [credentials section](#credentials).  | **not defined**  |
+| `IBC_INSTANCE` | Instance name, used in log, trace and agent socket file names. Do not set it with `IBC_TRADING_MODE=both`: both instances would share the name. | `{program}-{trading_mode}`, e.g. `gateway-paper` |
 | `IBC_READ_ONLY_LOGIN` | TWS only: **true** clicks "Enter Read Only" on the 2FA frame instead of waiting for the push. | false |
-| `IBC_SECOND_FACTOR_DEVICE` | Name of the 2FA device to pick when the second factor window lists several, e.g. `IB Key`; ignores case. Unset with the list showing: an error is logged and you choose in the window. | **not defined** |
-| `IBC_MFA_TIMEOUT_ACTION`      | `exit` or `restart` when a 2FA push goes unanswered. `restart` also needs `IBC_RELOGIN_AFTER_MFA_TIMEOUT=yes`.  | exit (`ib.env-dist` sets `restart`) |
+| `IBC_SECOND_FACTOR_DEVICE` | Name of the 2FA device to pick when the second factor window lists several, e.g. `IB Key` or `Passkey`; ignores case. Unset with the list showing: an error is logged and you choose in the window. | **not defined** |
+| `IBC_MFA_TIMEOUT_ACTION`      | `exit` (code 75) or `restart` (fresh login) when login does not complete within `IBC_MFA_EXIT_INTERVAL` after the 2FA dialog closed. Both need `IBC_RELOGIN_AFTER_MFA_TIMEOUT=yes`. Does not apply to an unanswered push.  | exit (`ib.env-dist` sets `restart`) |
 | `IBC_MFA_EXIT_INTERVAL` | Seconds ibcontroller waits for login to complete after the 2FA push is acknowledged. | 60 |
 | `IBC_LOGIN_DIALOG_DISPLAY_TIMEOUT` | Seconds to wait for the login dialog. | 60 |
 | `IBC_MFA_TIMEOUT` | IB's 2FA limit in seconds; a dialog closing at or after this limit counts as timed out. | 180 |
 | `IBC_RESTART_CAP` | Maximum consecutive relaunches that never reach READY; then exit code 70. | 3 |
 | `IBC_COLD_RESTART_TIME` | `HH:MM` 24-hour local time, weekly on Sunday: closes tidily and relaunches with a full fresh login for weekly reauthentication. If also set with `IBC_CLOSEDOWN_AT`, whichever occurs first wins; closedown does not relaunch. | **not defined** |
-| `IBC_CLOSEDOWN_AT` | `HH:MM` daily or `<Weekday> HH:MM` weekly: closes tidily without relaunch. If also set with `IBC_COLD_RESTART_TIME`, whichever occurs first wins. | **not defined** |
+| `IBC_CLOSEDOWN_AT` | `HH:MM` daily or `<Weekday> HH:MM` weekly: closes tidily, ibcontroller does not relaunch. The container still starts it again: through the compose `restart:` policy on Gateway, through s6 on TWS. If also set with `IBC_COLD_RESTART_TIME`, whichever occurs first wins. | **not defined** |
 | `IBC_RELOGIN_AFTER_MFA_TIMEOUT` | Restart the login if the 2FA push times out. | no (`ib.env-dist` sets `yes`) |
 | `IBC_EXISTING_SESSION_ACTION` | `manual`/`primary`/`primaryoverride`/`secondary`. ibcontroller defaults to `manual`; `ib.env-dist` selects `primary`. | primary (`ib.env-dist`) |
 | `IBC_LOG_SINK` | Set to `std` in the image: ibcontroller and Gateway/TWS console output goes to `docker logs`. Agent logs and wire traces remain files. | std |
+| `IBC_LOG_DIR` | Directory for the agent logs and wire traces. | `${IBC_APP_DIR}/log` |
 | `IBC_LOG_LEVEL` | Verbosity of ibcontroller and Java agent logs: `debug`/`info`/`warning`/`error`, case-insensitive. | info |
 | `IBC_LOG_MAX_BYTES` | Rotate log/trace files at this size in bytes; `0` disables rotation. Only applies when `IBC_LOG_SINK=file`. | 10485760 (10 MiB) |
 | `IBC_LOG_BACKUP_COUNT` | Number of rotated backups to keep. Only applies when `IBC_LOG_SINK=file`. | 5 |
@@ -194,7 +197,7 @@ Each entry is set as `IBKR_<NAME>` or `IBKR_<NAME>_FILE` (value read from a file
 | --- | --- | --- |
 | `IBKR_READ_ONLY_API` | API read-only mode, **true** or **false**. Leave unset to leave Gateway/TWS's own setting unchanged. | not defined (`ib.env-dist` sets `no`) |
 | `IBKR_AUTO_RESTART_TIME` | Daily restart time, format `hh:mm AM/PM`; does not require daily 2FA validation. | not defined (`ib.env-dist` sets `11:59 PM`) |
-| `IBKR_AUTO_LOGOFF_TIME` | At this daily time, closes tidily without restarting. Format `hh:mm AM/PM`. If both times are set, the restart wins. | not defined |
+| `IBKR_AUTO_LOGOFF_TIME` | At this daily time, Gateway/TWS logs off and closes. The container then starts ibcontroller again with a fresh login. Format `hh:mm AM/PM`. If both times are set, the restart wins. | not defined |
 | `IBKR_SOCKET_PORT` | API socket port. Do not set in this image: socat and the ssh tunnel forward the fixed ports (Gateway 4002 paper / 4001 live, TWS 7497 / 7496) and dual mode shares one value. On TWS a confirmation dialog follows, see `IBKR_SOCKET_PORT_CONFIRMATION`. | not defined |
 | `IBKR_MASTER_API_CLIENT_ID` | API master client ID, a number. | not defined |
 | `IBKR_SEND_MARKET_DATA_IN_LOTS_US_STOCKS` | Send market data in lots for US stocks, **true** or **false**. | not defined |
@@ -209,11 +212,11 @@ Each entry is set as `IBKR_<NAME>` or `IBKR_<NAME>_FILE` (value read from a file
 | `IBKR_API_PRECAUTIONS_BYPASS_ROUTE_MARKETABLE_TO_BBO` | Route marketable orders to BBO, **true** or **false**. | not defined |
 | `IBKR_NON_BROKERAGE_ACCOUNT` | "This is not a brokerage account" warning: clicks "I understand and accept". `off`/`on`. | on |
 | `IBKR_AUTO_RESTART_CONFIRMATION` | Confirmation shown after Gateway/TWS is set to restart automatically: clicks "OK". `off`/`on`. | on |
-| `IBKR_PASSWORD_EXPIRY_WARNING` | Password expiry notice: clicks "OK". `off`/`on`. | off |
-| `IBKR_BLIND_TRADING` | Blind trading warning for a product without market data: clicks "Override and Transmit" or "Yes". `off`/`on`. | off |
+| `IBKR_PASSWORD_EXPIRY_WARNING` | Password expiry notice: clicks "OK". Unverified on a live window. Up to ibcontroller 0.2.1, `on` also dismisses the expired and locked-out notices. `off`/`on`. | off |
+| `IBKR_BLIND_TRADING` | Blind trading warning for a product without market data: clicks "Override and Transmit" or "Yes". Unverified on a live window. `off`/`on`. | off |
 | `IBKR_SOCKET_PORT_CONFIRMATION` | TWS only: asks whether the new socket port applies at once. `on` clicks "Yes", `no` clicks "No", `off` leaves it to you. | off |
-| `IBKR_ACCEPT_INCOMING_CONNECTIONS` | "Accept incoming connection" dialog: `accept` clicks "OK" or "Yes", `reject` clicks "No", `manual` leaves it to you. | manual |
-| `IBKR_CRYPTO_ORDER_CONFIRMATION` | Cryptocurrency order confirmation: `transmit` clicks "Transmit" and places the order unchecked, `cancel` clicks "Cancel", `manual` leaves it to you. | manual |
+| `IBKR_ACCEPT_INCOMING_CONNECTIONS` | TWS only: "Accept incoming connection" dialog: `accept` clicks "OK" or "Yes", `reject` clicks "No", `manual` leaves it to you. | manual |
+| `IBKR_CRYPTO_ORDER_CONFIRMATION` | Cryptocurrency order confirmation: `transmit` clicks "Transmit" and places the order unchecked, `cancel` clicks "Cancel", `manual` leaves it to you. Unverified on a live window. | manual |
 
 #### Container variables (`.env`)
 
