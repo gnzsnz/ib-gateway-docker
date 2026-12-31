@@ -179,8 +179,8 @@ All environment variables are common between ibgateway and TWS image, unless spe
 | `IBC_LOG_SINK` | Set to `std` in the image: ibcontroller and Gateway/TWS console output goes to `docker logs`. Agent logs and wire traces remain files. | std |
 | `IBC_LOG_DIR` | Directory for the agent logs and wire traces. | `${IBC_APP_DIR}/log` |
 | `IBC_LOG_LEVEL` | Verbosity of ibcontroller and Java agent logs: `debug`/`info`/`warning`/`error`, case-insensitive. | info |
-| `IBC_LOG_MAX_BYTES` | Rotate log/trace files at this size in bytes; `0` disables rotation. Only applies when `IBC_LOG_SINK=file`. | 10485760 (10 MiB) |
-| `IBC_LOG_BACKUP_COUNT` | Number of rotated backups to keep. Only applies when `IBC_LOG_SINK=file`. | 5 |
+| `IBC_LOG_MAX_BYTES` | Rotate log/trace files at this size in bytes; `0` disables rotation. In this image it applies to the agent logs and wire traces. | 10485760 (10 MiB) |
+| `IBC_LOG_BACKUP_COUNT` | Number of rotated backups to keep. In this image it applies to the agent logs and wire traces. | 5 |
 | `IBC_TRACE_ENABLED` | Enable raw wire traces (`cmd-{instance}.jsonl`/`events-{instance}.jsonl`), always files under the log directory. Independent of `IBC_LOG_LEVEL`. | false |
 | `IBC_DIAGNOSTIC_SCOPE` | Windows that get a structure dump logged: `known`/`unknown`/`all`. | known |
 | `IBC_DIAGNOSTIC_WHEN` | When to log a window structure dump: `open`/`openclose`/`activate`/`never`. | never |
@@ -214,7 +214,7 @@ Each entry is set as `IBKR_<NAME>` or `IBKR_<NAME>_FILE` (value read from a file
 | `IBKR_AUTO_RESTART_CONFIRMATION` | Confirmation shown after Gateway/TWS is set to restart automatically: clicks "OK". `off`/`on`. | on |
 | `IBKR_PASSWORD_EXPIRY_WARNING` | Password expiry notice: clicks "OK". Unverified on a live window. Up to ibcontroller 0.2.1, `on` also dismisses the expired and locked-out notices. `off`/`on`. | off |
 | `IBKR_BLIND_TRADING` | Blind trading warning for a product without market data: clicks "Override and Transmit" or "Yes". Unverified on a live window. `off`/`on`. | off |
-| `IBKR_SOCKET_PORT_CONFIRMATION` | TWS only: asks whether the new socket port applies at once. `on` clicks "Yes", `no` clicks "No", `off` leaves it to you. | off |
+| `IBKR_SOCKET_PORT_CONFIRMATION` | TWS only: asks whether the new socket port applies at once. `on` clicks "Yes", `off` leaves it to you. The mode that clicks "No" works only from `ibcontroller.toml`: as a variable, `no` means `off`. | off |
 | `IBKR_ACCEPT_INCOMING_CONNECTIONS` | TWS only: "Accept incoming connection" dialog: `accept` clicks "OK" or "Yes", `reject` clicks "No", `manual` leaves it to you. | manual |
 | `IBKR_CRYPTO_ORDER_CONFIRMATION` | Cryptocurrency order confirmation: `transmit` clicks "Transmit" and places the order unchecked, `cancel` clicks "Cancel", `manual` leaves it to you. Unverified on a live window. | manual |
 
