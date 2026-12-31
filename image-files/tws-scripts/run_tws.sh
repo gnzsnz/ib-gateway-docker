@@ -150,12 +150,15 @@ if [ "$DUAL_MODE" == "yes" ]; then
 	IBC_TRADING_MODE=paper
 	IBC_USERID="${IBC_USERID_PAPER}"
 	export IBC_USERID
+	# ibcontroller prefers _FILE, the live one must not reach paper
+	unset IBC_USERID_FILE
 
 	# handle password for dual mode
 	if [ -n "${IBC_PASSWORD_PAPER_FILE}" ]; then
 		IBC_PASSWORD_FILE="${IBC_PASSWORD_PAPER_FILE}"
 		export IBC_PASSWORD_FILE
 	else
+		unset IBC_PASSWORD_FILE
 		IBC_PASSWORD="${IBC_PASSWORD_PAPER}"
 		export IBC_PASSWORD
 	fi
